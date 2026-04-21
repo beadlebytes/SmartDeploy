@@ -1,0 +1,134 @@
+# Load required functions from the SmartDeployFunctions.ps1 script
+. C:\Scripts\SmartDeploy\SmartDeployFunctions\SmartDeployFunctions.ps1
+
+function Check-WingetInstalled {
+    param (
+        [string]$LogFilePath
+    )
+
+    # Check if winget is installed
+    if (-not (Get-Command -Name winget -ErrorAction SilentlyContinue)) {
+        Write-Output "winget is not installed. Please install it to continue."
+        $errorMessage = "winget is not installed. Please install it to continue."
+        $errorMessage | Out-File -FilePath $LogFilePath -Append
+        Update-ConfigFile -FilePath $ConfigFile -SearchPattern "WinGetInstalled" -ReplacementValue "False"
+        return $false
+    } else {
+        Update-ConfigFile -FilePath $ConfigFile -SearchPattern "WinGetInstalled" -ReplacementValue "True"
+        Write-Output "Winget is installed" | Out-File -FilePath $LogFilePath -Append
+        return $true
+    }
+}
+
+function Install-SonicWall {
+    param (
+        [string]$LogFilePath,
+        [string]$ConfigFile
+    )
+
+    Write-Output "Running WinGet to install SonicWall" | Out-File -FilePath $LogFilePath -Append
+    try {
+        $wingetOutput = winget install "SonicWALL Mobile Connect" --accept-package-agreements 2>&1
+        $wingetOutput | Out-File -FilePath $LogFilePath -Append
+        Update-ConfigFile -FilePath $ConfigFile -SearchPattern "SonicWallInstalled" -ReplacementValue "True"
+
+    } catch {
+        $errorMessage = $_.Exception.Message
+        $errorMessage | Out-File -FilePath $LogFilePath -Append
+        Update-ConfigFile -FilePath $ConfigFile -SearchPattern "SonicWallInstalled" -ReplacementValue "False"
+    }
+
+    # Check the output of winget for any errors or warnings
+    if ($wingetOutput -match "Error" -or $wingetOutput -match "Warning") {
+        Write-Output "An error occurred during installation. Check the logs for details."
+        $wingetOutput | Out-File -FilePath $LogFilePath -Append
+        return $false
+    } else {
+        return $true
+    }
+}
+
+function Create-SLC1VPN {
+    param (
+        [string]$LogFilePath
+    )
+
+    Write-Output "Setting up VPN" | Out-File -FilePath $LogFilePath -Append
+    $SonicWallApp = Get-AppxPackage -Name sonicwall.mobileconnect
+    $AppID = $SonicWallApp.PublisherId
+
+    # Check if the VPN 'SLC1' already exists
+    try {
+        $existingVpn = Get-VpnConnection -Name SLC1
+    } catch {
+        $existingVpn = $null
+    }
+
+    if ($existingVpn) {
+        Write-Output "VPN 'SLC1' already exists. Skipping VPN creation." | Out-File -FilePath $LogFilePath -Append
+        return $true
+    }
+
+    $xml = "<MobileConnect><Port>4433</Port></MobileConnect>"
+    $sourceXml = New-Object System.Xml.XmlDocument
+    $sourceXml.LoadXml($xml)
+
+    try {
+        $output = Add-VpnConnection -Name SLC1 -ServerAddress slc1.inmoment.com -SplitTunneling $true -PlugInApplicationID "SonicWALL.MobileConnect_$AppID" -CustomConfiguration $sourceXml -ErrorAction Stop
+        $output | Out-File -FilePath $LogFilePath -Append
+        return $true
+    } catch {
+        $errorMessage = $_.Exception.Message
+        $errorMessage | Out-File -FilePath $LogFilePath -Append
+        # Get-Date and Write-Output will be executed after the function returns
+        Get-Date | Out-File $LogFilePath -Append
+        Write-Output "************** End Of Script **************" | Out-File $LogFilePath -Append
+        return $false
+    }
+}
+
+
+function Install-SonicWallVPN {
+    param (
+        [string]$LogFilePath = 'C:\scripts\SmartDeploy\logs\Install-SonicWall.log',
+        [string]$ConfigFile = 'C:\Scripts\SmartDeploy\Config\SmartDeploy.txt'
+    )
+
+    Write-Output "************** Start Of Script **************" | Out-File $LogFilePath -Append
+    Get-Date | Out-File $LogFilePath -Append
+
+    # Call the function to get the logged-in username
+    $loggedInUser = Get-LoggedInUsername
+    if ($loggedInUser -ne 'Administrator') {
+        "Currently signed in as $loggedInUser - This is the wrong user to run this script. Please sign in as Administrator" | Out-File $LogFilePath -Append
+        # Take appropriate action when no user is signed in
+        return
+    }
+
+    if (-not (Check-WingetInstalled -LogFilePath $LogFilePath)) {
+        # Winget is not installed, so the script cannot proceed further
+        return
+    }
+
+    if (Install-SonicWall -LogFilePath $LogFilePath -ConfigFile $ConfigFile) {
+        Write-Output "SonicWall installed successfully."
+    } else {
+        Write-Output "SonicWall installation failed. Please check the logs for details."
+        return
+    }
+
+    if (Create-SLC1VPN -LogFilePath $LogFilePath) {
+        Write-Output "SLC1 VPN created successfully."
+    } else {
+        Write-Output "Failed to create SLC1 VPN. Please check the logs for details."
+        return
+    }
+
+    Get-Date | Out-File $LogFilePath -Append
+    Write-Output "Calling Connect-SonicWallVPN.ps1 Script" | Out-File $LogFilePath -Append
+    Write-Output "************** End Of Script **************" | Out-File $LogFilePath -Append
+}
+
+# Call the function to run the script
+Install-SonicWallVPN
+& C:\Scripts\SmartDeploy\Sonicwall\Connect-SonicWallVPN.ps1

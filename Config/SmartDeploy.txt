@@ -1,0 +1,10 @@
+JoinDomain = Removed
+RemoveLocalAccounts = Removed
+WindowsAutoLogin = False
+WinGetInstalled = True
+SonicWallInstalled = True
+SonicWallVPNConnected = True
+DomainJoined = True
+SwitchUserRan = True
+RemovedLocalAccounts = True
+RestartComputer = True
